@@ -18,10 +18,8 @@ func TestEventLoop_RealClock(t *testing.T) {
 	clock := chrono.NewRealClock()
 	loop := coro.NewEventLoop(clock)
 
-	// Under RealClock each coroutine resumes from its own time.AfterFunc
-	// goroutine, so the append below must be mutex-protected even though
-	// concurrencyDetector asserts logical exclusion. Without the mutex
-	// `go test -race` flags an obvious data race on `res`.
+	// The coroutines append to `res` one at a time, but the goroutine of the
+	// test reads it while the clock goes on. The mutex is for that reader.
 	var mu sync.Mutex
 	res := []int{}
 	appendRes := func(v int) {

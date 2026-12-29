@@ -21,6 +21,9 @@ const panicSleepUntilOutsideCoroutine = "coro.NewLoopScheduler: SleepUntil is on
 
 type EventLoop interface {
 	Clock() chrono.Clock
+	// AddTask runs task on the loop after the current task and everything that is due already. Tasks posted by one
+	// goroutine start in the order of posting, on chrono.RealClock as well as on chrono.Simulator. A task that
+	// yields (Sleep, Pause, waiting for an answer) lets the tasks behind it start before it ends.
 	AddTask(task func(ctx Context)) chrono.Timer
 	AddDelayedTask(d time.Duration, task func(ctx Context)) chrono.Timer
 	AddPlannedTask(t time.Time, task func(ctx Context)) chrono.Timer
@@ -71,10 +74,9 @@ type eventLoopT struct {
 	// urgentTasks holds coroutines enqueued by AddUrgentTask. They are drained
 	// at the start of every AddDelayedTask/AddPlannedTask callback (before the
 	// regular task runs) and by the explicit drain-trigger that AddUrgentTask
-	// schedules as a fallback. This ensures urgent tasks execute before all
-	// tasks that were already in the clock queue at the time AddUrgentTask was
-	// called (under chrono.Simulator; under chrono.RealClock the ordering is
-	// best-effort due to goroutine scheduling non-determinism).
+	// schedules as a fallback. This ensures urgent tasks execute before the
+	// AddTask/AddDelayedTask/AddPlannedTask tasks that have not started when
+	// AddUrgentTask is called.
 	urgentMu    sync.Mutex
 	urgentTasks []func(ctx Context)
 }
@@ -217,15 +219,14 @@ func (e *eventLoopT) drainUrgent() {
 // AddUrgentTask enqueues fn to run before the next regular (AddTask /
 // AddDelayedTask / AddPlannedTask) task that this event loop processes.
 //
-// Under chrono.Simulator the urgent task is guaranteed to execute before all
-// tasks that were already in the clock queue at call time: every regular-task
-// clock callback drains urgentTasks first (before running the regular task).
+// The urgent task runs before every such task that has not started at call
+// time, on both clocks: the clock callback of each of them drains urgentTasks
+// first, and a clock runs one callback at a time.
 //
-// Under chrono.RealClock the ordering is best-effort — the urgent goroutine
-// starts as early as possible, but concurrent goroutines racing in the
-// runtime scheduler may interleave. The common use-case (calling from an
-// escape handler) provides a natural head-start because the escape handler
-// finishes before the event loop can start the next queued task.
+// It does not overtake what a context has put into the queue of the clock
+// itself before the call: children of ctx.Go and ctx.After, and coroutines that
+// wake up from Sleep, SleepUntil or Resume. Those callbacks do not drain
+// urgentTasks.
 //
 // AddUrgentTask is safe to call from any goroutine, including from within a
 // coroutine or an escape handler. Multiple calls accumulate in FIFO order;

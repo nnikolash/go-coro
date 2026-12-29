@@ -73,7 +73,10 @@ func (t *clockT) Sleep(d time.Duration) {
 
 func (t *clockT) SleepUntil(t0 time.Time) {
 	// Enter-site 3/5: SleepUntil resume.
-	t.loop.Clock().AfterFunc(t.loop.Clock().Until(t0), func(now time.Time) {
+	//
+	// The moment goes to the clock as it is. AfterFunc(Until(t0)) would give every sleeper of one moment a
+	// deadline of its own, a few nanoseconds apart, and they would wake up in a random order.
+	t.loop.Clock().UntilFunc(t0, func(now time.Time) {
 		t.ctx.runUntilYielded()
 	})
 	t.ctrl.Yield()
